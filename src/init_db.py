@@ -6,6 +6,7 @@ from pathlib import Path
 from werkzeug.security import generate_password_hash
 
 ROOT = Path(__file__).resolve().parent
+DB_DIR = ROOT / 'db'
 spec = importlib.util.spec_from_file_location('university_api', ROOT / 'api-projeto.py')
 api = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(api)
@@ -18,8 +19,8 @@ def initialize(password):
     try:
         with conn:
             with conn.cursor() as cur:
-                cur.execute((ROOT / 'schema.sql').read_text(encoding='utf-8'))
-                cur.execute((ROOT / 'seed.sql').read_text(encoding='utf-8'))
+                cur.execute((DB_DIR / 'schema.sql').read_text(encoding='utf-8'))
+                cur.execute((DB_DIR / 'seed.sql').read_text(encoding='utf-8'))
                 ids = {}
                 for role, email, name, phone in [
                     ('staff', 'admin@example.test', 'Demo Administrator', '100000001'),
