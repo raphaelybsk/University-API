@@ -1,40 +1,59 @@
-# University-management REST API
+# University Management REST API
 
-## Goal and implementation
+A Python/Flask backend with PostgreSQL for university administration: people, student/staff/instructor roles, degree programmes, course editions, activities, grades and reports. It was built as a university databases project and covers relational modelling, parameterized SQL, role-based access control and JWT authentication. There is no frontend; use Postman or curl.
 
-A Python/Flask backend backed by PostgreSQL for university administration: people, student/staff/instructor roles, degree programmes, course editions, activities, grades and reports. It demonstrates relational modelling, SQL, API endpoints and authentication. It has no dedicated frontend; use HTTP requests or configure Postman for the endpoints below.
+## How it works
 
-`api-projeto.py` keeps the original single-file route structure. Each route checks its inputs/role, opens a psycopg2 connection, executes parameterized SQL, commits or rolls back writes, and returns JSON. Passwords use Werkzeug hashes. Login returns a signed JWT; the decorator decodes it and looks up the current role in the database.
+`src/api-projeto.py` is a single-file Flask app. Each route checks the caller's role, opens a psycopg2 connection, runs parameterized SQL, commits or rolls back writes, and returns JSON. Passwords are stored as Werkzeug hashes. `/login` returns a signed JWT, and a decorator validates it and looks up the user's current role in the database on every request. Enrolment in a course edition locks the edition row (`SELECT ... FOR UPDATE`) so concurrent requests cannot exceed its capacity.
 
-The schema separates a `person` from `student` and `employee`, with `instructor`/`admstaff` specializations. A `course` is a subject; a `degreeprogram` is a programme such as Engenharia Informática; a `courseedition` is a particular offering. Junction tables express programme-subject, instructor-subject, student-edition and student-activity relationships. `subject_grade` stores grades for a student/subject/evaluation period.
+The schema separates `person` from `student` and `employee`, with `instructor` and `admstaff` as employee specializations. A `course` is a subject, a `degreeprogram` is a programme such as Engenharia Informática, and a `courseedition` is one offering of a course. Junction tables link programmes and courses, instructors and courses, students and editions, and students and activities. `subject_grade` stores grades per student, course and evaluation period.
 
-## Existing endpoints
+## Endpoints
 
-| Area | Endpoints / behaviour |
+| Endpoint | Who can call it |
 |---|---|
-| Authentication | `PUT /login`, `POST /logout` |
-| People | `GET /person`, `/students`, `/staff`; `POST /register/student`, `/register/staff`, `/register/instructor`; `DELETE /delete_student/<id>` |
-| Programmes | `GET /list_areas`, `/degree_details/<programme>`; `POST /enroll_degree/<programme>` |
-| Enrolment | `GET /list_courses`, `/activities`; `POST /enroll_course_edition/<id>`, `/enroll_activity/<id>` |
-| Assessment | `POST /submit_grades`; `GET /top3`, `/report` |
+| `PUT /login` | Anyone |
+| `POST /logout` | Anyone (stateless: the client discards the token) |
+| `GET /activities` | Anyone |
+| `GET /person`, `/students`, `/staff` | Staff |
+| `POST /register/student`, `/register/staff`, `/register/instructor` | Staff |
+| `DELETE /delete_student/<id>` | Staff |
+| `POST /enroll_degree/<programme>` (body: `student_id`) | Staff |
+| `GET /degree_details/<programme>`, `/top3`, `/report` | Staff |
+| `GET /list_areas`, `/list_courses` | Student |
+| `POST /enroll_course_edition/<id>`, `/enroll_activity/<id>` | Student |
+| `POST /submit_grades` (body: `course_id`, `period`, `grades`: `[[student_id, grade], ...]`) | Instructor |
 
-Keep the existing API response convention in mind: many routes return HTTP 200 with a `status` field in the JSON indicating success/error; some use numeric statuses, others strings. This review did not redesign that contract.
+Responses are JSON with a `status` field. The HTTP code is always 200, so check `status` instead. Most routes use numeric values (200, 400, 401, 404, 500); some use strings (`success`, `api_error`, `unauthorized`, `internal_error`).
 
-`/enroll_degree` currently verifies that a student's existing `area` matches the requested programme. It does **not** change their programme or insert a new programme-enrolment record. Describe it accurately rather than presenting it as a complete enrolment workflow.
+## Known limitations
 
-## Run on Windows or macOS
+- `/enroll_degree` only checks that the student's current `area` matches the requested programme. It does not change the programme or create an enrolment record.
+- Business rules live in the Python code. The database has no triggers or stored procedures.
+- Response status values are not uniform across routes (see above).
+- Only some behaviour is covered by tests (see Tests below).
 
-### 1. Install prerequisites
+## Project structure
 
-Install Python 3.11–3.13 (tested with 3.13) and Docker Desktop. On Windows, use Linux containers and its WSL 2 backend. On macOS, use the installer matching Apple silicon or Intel. Start Docker Desktop and check `docker info` and `docker compose version`.
+```
+src/api-projeto.py     Flask API
+src/init_db.py         one-shot database initializer
+src/db/schema.sql      tables and constraints
+src/db/seed.sql        demo programmes, courses and activities
+tests/test_api.py      regression tests
+docker-compose.yaml    PostgreSQL 16
+requirements.txt
+```
 
-Official installers: [Python](https://www.python.org/downloads/), [Docker for macOS](https://docs.docker.com/desktop/setup/install/mac-install/), [Docker for Windows](https://docs.docker.com/desktop/setup/install/windows-install/).
+## Run locally (Windows or macOS)
 
-The database can also be an existing local PostgreSQL installation. The review tested an isolated PostgreSQL 14 instance; the supplied container uses PostgreSQL 16. No Docker engine was running during verification, so the container instructions were not executed here.
+### 1. Prerequisites
 
-### 2. Create the Python environment
+Python 3.11–3.13 (tested with 3.13) and Docker Desktop. On Windows, use Linux containers with the WSL 2 backend. Check that `docker info` and `docker compose version` work. You can use an existing local PostgreSQL instead of Docker.
 
-Open a terminal in `BSC-Projects/University API`.
+### 2. Python environment
+
+Open a terminal in the project root.
 
 **macOS:**
 
@@ -49,8 +68,6 @@ export PGPASSWORD=local-demo-only
 export JWT_SECRET_KEY="$(.venv/bin/python -c 'import secrets; print(secrets.token_hex(32))')"
 ```
 
-If your installed Python 3.13 command is `python3`, use it in the first line.
-
 **Windows PowerShell:**
 
 ```powershell
@@ -64,72 +81,63 @@ $env:PGPASSWORD = "local-demo-only"
 $env:JWT_SECRET_KEY = & .\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_hex(32))"
 ```
 
-The database password above is an explicit local-demo value, not a real credential. Change it in the environment before the first database creation if desired. Docker reads this variable too. PostgreSQL container credentials are initialized only when its volume is first created; changing the environment later does not change an existing database password.
+`local-demo-only` is a placeholder for local use, not a real credential. Docker reads `PGPASSWORD` too, but the container password is only set when its volume is first created. Variables are per terminal, so set them again in any new one. If `JWT_SECRET_KEY` is not set, the app generates a random secret at startup and tokens stop working after a restart.
 
-A new terminal does not inherit variables you set in another terminal. Keep initialization and API launch in this terminal or set the variables again. If `JWT_SECRET_KEY` is omitted, the application generates a process-local secret, so tokens stop working after restart. This avoids shipping a fixed signing secret.
-
-### 3. Start PostgreSQL and initialize an empty database
-
-On either OS:
+### 3. Start PostgreSQL and initialize the database
 
 ```sh
 docker compose up -d --wait
 ```
 
-Then initialize once:
+Then, once:
 
 ```sh
 # macOS
-.venv/bin/python init_db.py
+.venv/bin/python src/init_db.py
 ```
 
 ```powershell
 # Windows
-.\.venv\Scripts\python.exe init_db.py
+.\.venv\Scripts\python.exe src\init_db.py
 ```
 
-The initializer prompts for one password for three **synthetic demo accounts**:
+The script asks for a password and creates three synthetic demo accounts with it:
 
-- `admin@example.test` — staff.
-- `teacher@example.test` — instructor.
-- `student@example.test` — student.
+- `admin@example.test` (staff)
+- `teacher@example.test` (instructor)
+- `student@example.test` (student)
 
-It creates the original programme/course/activity examples and one course edition (ID 1, course 101) with capacity 2, plus an assigned teacher. It hashes the chosen account password with the same library as the API.
-
-The operation is transactional and intended for an **empty** database. It has no DROP statements and refuses an already-created schema. Use `schema.sql` and `seed.sql` through `init_db.py`. The historical manual SQL script is not included in this repository.
-
-For an existing PostgreSQL server, create a new empty database owned by a dedicated login, set the same `PG*` variables to that database, skip Docker, and run the initializer. Do not point it at unrelated data.
+It also loads the seed data plus one course edition (ID 1, course 101) with capacity 2. It runs in a single transaction, contains no DROP statements, and fails if the schema already exists, so use it only on an empty database. To use an existing PostgreSQL server, create a new empty database, point the `PG*` variables at it, skip Docker and run the script.
 
 ### 4. Start the API
 
 ```sh
 # macOS
-.venv/bin/python api-projeto.py
+.venv/bin/python src/api-projeto.py
 ```
 
 ```powershell
 # Windows
-.\.venv\Scripts\python.exe api-projeto.py
+.\.venv\Scripts\python.exe src\api-projeto.py
 ```
 
-The server listens on <http://127.0.0.1:8080>. Stop Googol's frontend first if it is using that port, or set `PORT=8081` before starting this API. The Flask development server is for local use. Debug mode is off by default; `FLASK_DEBUG=1` enables it for local troubleshooting.
+The server listens on http://127.0.0.1:8080. If that port is in use, set `PORT=8081` first. This is the Flask development server, meant for local use. `FLASK_DEBUG=1` turns on debug mode.
 
-### 5. Exercise the API
-
-In another terminal, log in using the password chosen during initialization. These examples use `curl` on macOS; on Windows PowerShell use `curl.exe` and an appropriate JSON file or use Postman to avoid shell-quoting differences.
+### 5. Try it
 
 ```sh
-curl -X PUT http://127.0.0.1:8080/login -H 'Content-Type: application/json' -d '{"email":"student@example.test","password":"YOUR_DEMO_PASSWORD"}'
+curl -X PUT http://127.0.0.1:8080/login -H 'Content-Type: application/json' \
+  -d '{"email":"student@example.test","password":"YOUR_DEMO_PASSWORD"}'
 ```
 
-Copy the returned `results` token, then:
+Copy the token from `results`, then:
 
 ```sh
 curl http://127.0.0.1:8080/list_courses -H 'Authorization: Bearer YOUR_TOKEN'
 curl -X POST http://127.0.0.1:8080/enroll_course_edition/1 -H 'Authorization: Bearer YOUR_TOKEN'
 ```
 
-**Windows PowerShell without curl quoting:**
+On Windows PowerShell:
 
 ```powershell
 $body = @{ email = "student@example.test"; password = "YOUR_DEMO_PASSWORD" } | ConvertTo-Json
@@ -139,16 +147,19 @@ Invoke-RestMethod -Uri "http://127.0.0.1:8080/list_courses" -Headers $headers
 Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8080/enroll_course_edition/1" -Headers $headers
 ```
 
-In Postman, use the endpoints above with your local host and synthetic demo credentials. Obtain a fresh token through `/login`; historical exported tokens are not included.
+In Postman, call the same endpoints and get a fresh token from `/login`.
 
 ### 6. Tests and shutdown
 
-Install pytest in the virtual environment and run `python -m pytest tests -q` using that environment's interpreter. This runs eight database-free regression cases and skips the one database integration test.
+```sh
+.venv/bin/python -m pip install pytest
+.venv/bin/python -m pytest tests -q
+```
 
-The integration test requires a **separate, freshly initialized disposable database** with the demo data: set its `PG*` variables, set `DEMO_PASSWORD` to the initializer password and `BSC_TEST_DB=1`, then run the same test command. It deliberately registers two synthetic students and fills course edition 1. Do not run it against a database you want to keep unchanged.
+Without a database this gives `8 passed, 1 skipped`. The skipped test is a database integration test. To run it, use a separate, freshly initialized database: set its `PG*` variables, `DEMO_PASSWORD` (the password you chose in step 3) and `BSC_TEST_DB=1`, then run the same command. It registers two synthetic students and fills edition 1, so never point it at data you want to keep.
 
-Stop Flask with Ctrl+C. Run `docker compose stop` to stop PostgreSQL while keeping its data; `docker compose start --wait` resumes it. Do not rerun initialization after a normal restart. The named volume retains your demo data.
+Stop Flask with Ctrl+C. `docker compose stop` stops PostgreSQL and keeps its data, and `docker compose start --wait` resumes it. Do not run the initializer again after a normal restart.
 
-## Validation
+## Testing status
 
-Fresh-schema initialization and all **9 regression/integration cases passed** on Python 3.13/PostgreSQL 14 on macOS. Tests covered malformed login bodies, a signed token without an ID, login connection cleanup, early report authorization, registration, login, duplicate enrolment and full-capacity rejection. Windows and Docker execution remain unverified on this host; no claim is made that every original endpoint has been fully audited.
+Tested on macOS with Python 3.13 and PostgreSQL 14: fresh initialization works and all 9 test cases pass (8 without a database, plus the integration test). The tests cover malformed login bodies, a signed token without a user ID, connection cleanup after a failed login query, early authorization on `/report`, registration, login, repeated enrolment and rejection when an edition is full. Windows and the Docker setup have not been tested, and most endpoints have no automated tests.
