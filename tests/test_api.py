@@ -7,7 +7,7 @@ import jwt
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location('api', ROOT / 'api-projeto.py')
+spec = importlib.util.spec_from_file_location('api', ROOT / 'src' / 'api-projeto.py')
 api = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(api)
 api.app.config.update(TESTING=True, JWT_SECRET_KEY='test-secret-only-for-this-local-suite')
