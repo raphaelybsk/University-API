@@ -3,4 +3,4 @@ __pycache__/
 .pytest_cache/
 *.log
 .env
-CHANGES.md
+.DS_Store

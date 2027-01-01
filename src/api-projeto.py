@@ -3,25 +3,11 @@ import logging
 import os
 import secrets
 import psycopg2
-import time
-import random
 import datetime
 import jwt
 from functools import wraps
 
 from flask import Flask, request, jsonify
-import psycopg2
-from psycopg2 import sql
-import logging
-
-'''
-# ------ SENHA PARA O ADMINISTRADOR ------
-from werkzeug.security import generate_password_hash
-print()
-print(generate_password_hash('admin123'))
-print()
-'''
-
 from werkzeug.security import generate_password_hash, check_password_hash
 
 app = flask.Flask(__name__)
@@ -38,6 +24,10 @@ StatusCodes = {
     'unauthorized': 401,
     'not_found': 404
 }
+
+def internal_error(e):
+    logger.exception('Unhandled error: %s', e)
+    return 'Internal server error'
 
 ##########################################################
 ## DATABASE ACCESS
@@ -113,7 +103,11 @@ def get_json_object():
 
 # === ENDPOINT PARA LISTAR PESSOAS ===
 @app.route('/person', methods=['GET'])
+@token_required
 def get_all_person():
+    if not check_staff_permission():
+        return flask.jsonify({'status': StatusCodes['unauthorized'], 'errors': 'Only staff members can list people', 'results': None})
+
     conn = db_connection()
     cur = conn.cursor()
 
@@ -147,7 +141,7 @@ def get_all_person():
 
         response = {'status': 'success', 'results': results}
     except Exception as e:
-        response = {'status': 'internal_error', 'errors': str(e)}
+        response = {'status': 'internal_error', 'errors': internal_error(e)}
     finally:
         conn.close()
 
@@ -203,7 +197,7 @@ def register_student():
 
     except Exception as e:
         conn.rollback()
-        return jsonify({'status': 'internal_error', 'errors': str(e), 'results': None})
+        return jsonify({'status': 'internal_error', 'errors': internal_error(e), 'results': None})
     finally:
         cur.close()
         conn.close()
@@ -257,7 +251,7 @@ def register_staff():
 
     except Exception as e:
         conn.rollback()
-        return jsonify({'status': 'internal_error', 'errors': str(e), 'results': None})
+        return jsonify({'status': 'internal_error', 'errors': internal_error(e), 'results': None})
     finally:
         cur.close()
         conn.close()
@@ -311,7 +305,7 @@ def register_instructor():
 
     except Exception as e:
         conn.rollback()
-        return jsonify({'status': 'internal_error', 'errors': str(e), 'results': None})
+        return jsonify({'status': 'internal_error', 'errors': internal_error(e), 'results': None})
     finally:
         cur.close()
         conn.close()
@@ -345,13 +339,14 @@ def login_user():
             return flask.jsonify({'status': 'unauthorized', 'errors': 'Invalid credentials', 'results': None})
 
         # Geração do token com ID da pessoa e tempo de expiração
-        token = jwt.encode({'id': user[0]}, app.config['JWT_SECRET_KEY'], algorithm="HS256")
+        token = jwt.encode({'id': user[0], 'exp': datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=2)},
+                           app.config['JWT_SECRET_KEY'], algorithm="HS256")
 
         response = {'status': 'success', 'errors': None, 'results': token}
         return flask.jsonify(response)
 
     except Exception as e:
-        return flask.jsonify({'status': 'internal_error', 'errors': str(e), 'results': None})
+        return flask.jsonify({'status': 'internal_error', 'errors': internal_error(e), 'results': None})
     finally:
         if cursor is not None:
             cursor.close()
@@ -401,7 +396,7 @@ def delete_student(student_id):
         conn.rollback()
         return jsonify({
             'status': StatusCodes['internal_error'],
-            'errors': str(e),
+            'errors': internal_error(e),
             'results': None
         })
     finally:
@@ -412,6 +407,9 @@ def delete_student(student_id):
 @app.route('/students', methods=['GET'])
 @token_required
 def get_students():
+    if not check_staff_permission():
+        return jsonify({'status': StatusCodes['unauthorized'], 'errors': 'Only staff members can list students', 'results': None})
+    
     conn = db_connection()
     cur = conn.cursor()
 
@@ -440,7 +438,7 @@ def get_students():
         return jsonify({'status': 'success', 'results': results})
 
     except Exception as e:
-        return jsonify({'status': 'internal_error', 'errors': str(e), 'results': None})
+        return jsonify({'status': 'internal_error', 'errors': internal_error(e), 'results': None})
     finally:
         cur.close()
         conn.close()
@@ -486,7 +484,7 @@ def get_staff():
         return jsonify({'status': 'success', 'results': results})
 
     except Exception as e:
-        return jsonify({'status': 'internal_error', 'errors': str(e), 'results': None})
+        return jsonify({'status': 'internal_error', 'errors': internal_error(e), 'results': None})
     finally:
         cur.close()
         conn.close()
@@ -535,7 +533,7 @@ def list_areas():
     except Exception as e:
         return jsonify({
             'status': StatusCodes['internal_error'],
-            'errors': str(e),
+            'errors': internal_error(e),
             'results': None
         })
     finally:
@@ -547,7 +545,7 @@ def list_areas():
 @token_required
 def enroll_degree(type):
     """
-    Associa um estudante autenticado ao degreeprogram especificado (type).
+    Verifica, a pedido de um utilizador staff, que o estudante indicado em student_id pertence ao degreeprogram especificado (type).
     O type é o nome/type do degreeprogram/curso.
     """
     if flask.g.user_role != 'staff':
@@ -587,7 +585,7 @@ def enroll_degree(type):
         return jsonify({'status': StatusCodes['success'], 'message': f'Student {student_id} is associated with degree program {type}', 'results': None})
 
     except Exception as e:
-        return jsonify({'status': StatusCodes['internal_error'], 'errors': str(e), 'results': None})
+        return jsonify({'status': StatusCodes['internal_error'], 'errors': internal_error(e), 'results': None})
     finally:
         cur.close()
         conn.close()
@@ -608,7 +606,7 @@ def list_activities():
 
         return jsonify({'status': StatusCodes['success'], 'results': results})
     except Exception as e:
-        return jsonify({'status': StatusCodes['internal_error'], 'errors': str(e), 'results': None})
+        return jsonify({'status': StatusCodes['internal_error'], 'errors': internal_error(e), 'results': None})
     finally:
         cur.close()
         conn.close()
@@ -655,7 +653,7 @@ def enroll_activity(activity_id):
         conn.rollback()
         return jsonify({
             'status': StatusCodes['internal_error'],
-            'errors': str(e),
+            'errors': internal_error(e),
             'results': None
         })
     finally:
@@ -738,7 +736,7 @@ def list_courses():
 
     except Exception as e:
         return jsonify({'status': StatusCodes['internal_error'],
-                        'errors': str(e),
+                        'errors': internal_error(e),
                         'results': None})
     finally:
         cur.close()
@@ -797,7 +795,7 @@ def enroll_course_edition(course_edition_id):
 
     except Exception as e:
         conn.rollback()
-        return jsonify({'status': StatusCodes['internal_error'], 'errors': str(e), 'results': None})
+        return jsonify({'status': StatusCodes['internal_error'], 'errors': internal_error(e), 'results': None})
     finally:
         cur.close()
         conn.close()
@@ -886,7 +884,7 @@ def submit_grades():
         conn.rollback()
         return jsonify({
             'status': 'internal_error',
-            'errors': str(e),
+            'errors': internal_error(e),
             'results': None
         })
     finally:
@@ -961,7 +959,7 @@ def degree_details(degree_id):
         conn.rollback()
         return jsonify({
             "status": StatusCodes['internal_error'],
-            "errors": str(e),
+            "errors": internal_error(e),
             "results": None
         })
     finally:
@@ -1004,7 +1002,7 @@ def top_3_students():
         return jsonify({'status': 'success', 'errors': None, 'results': results})
 
     except Exception as e:
-        return jsonify({'status': 'internal_error', 'errors': str(e), 'results': None})
+        return jsonify({'status': 'internal_error', 'errors': internal_error(e), 'results': None})
 
     finally:
         cur.close()
@@ -1078,7 +1076,7 @@ def get_monthly_report():
         })
 
     except Exception as e:
-        return jsonify({'status': StatusCodes['internal_error'], 'errors': str(e), 'results': None})
+        return jsonify({'status': StatusCodes['internal_error'], 'errors': internal_error(e), 'results': None})
     finally:
         cur.close()
         conn.close()
